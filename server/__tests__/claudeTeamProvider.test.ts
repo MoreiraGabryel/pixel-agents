@@ -156,6 +156,35 @@ describe('claudeTeamProvider', () => {
       expect(result).toHaveLength(2);
       expect(result.every((t) => t.name === undefined)).toBe(true);
     });
+
+    it('takes a user-defined agent type as the name; built-in and unsafe types stay unnamed', () => {
+      const agentsDir = path.join(os.homedir(), '.claude', 'agents');
+      fsMod.mkdirSync(agentsDir, { recursive: true });
+      fsMod.writeFileSync(path.join(agentsDir, 'my-agent.md'), '---\nname: my-agent\n---\n');
+      const sessDir = path.join(tmpRoot, 'sess-1', 'subagents');
+      fsMod.mkdirSync(sessDir, { recursive: true });
+      const types: Record<string, string> = {
+        'agent-a': 'my-agent',
+        'agent-b': 'general-purpose',
+        'agent-c': '../my-agent',
+      };
+      for (const [file, agentType] of Object.entries(types)) {
+        fsMod.writeFileSync(path.join(sessDir, `${file}.jsonl`), '');
+        fsMod.writeFileSync(
+          path.join(sessDir, `${file}.meta.json`),
+          JSON.stringify({ agentType, toolUseId: `toolu_${file}` }),
+        );
+      }
+      const byTool = Object.fromEntries(
+        claudeTeamProvider.discoverTeammates(tmpRoot, 'sess-1').map((t) => [t.toolUseId, t.name]),
+      );
+      expect(byTool).toEqual({
+        'toolu_agent-a': 'my-agent',
+        'toolu_agent-b': undefined,
+        'toolu_agent-c': undefined,
+      });
+      fsMod.rmSync(path.join(agentsDir, 'my-agent.md'));
+    });
   });
 
   describe('extractTeammateSpawnFromToolResult', () => {
@@ -274,6 +303,18 @@ describe('claudeTeamProvider', () => {
       expect(names('Agent', { name: 'impl', run_in_background: false })).toBe(false);
       expect(names('Agent', { name: '' })).toBe(false);
       expect(names('Agent', {})).toBe(false);
+    });
+
+    it('a user-defined subagent_type counts as named; a built-in one does not', () => {
+      const fsMod = require('fs') as typeof import('fs');
+      const agentsDir = path.join(os.homedir(), '.claude', 'agents');
+      fsMod.mkdirSync(agentsDir, { recursive: true });
+      fsMod.writeFileSync(path.join(agentsDir, 'my-agent.md'), '');
+      expect(names('Agent', { subagent_type: 'my-agent' })).toBe(true);
+      expect(names('Agent', { subagent_type: 'my-agent', run_in_background: false })).toBe(false);
+      expect(names('Agent', { subagent_type: 'general-purpose' })).toBe(false);
+      expect(names('Agent', { subagent_type: '../my-agent' })).toBe(false);
+      fsMod.rmSync(path.join(agentsDir, 'my-agent.md'));
     });
   });
 

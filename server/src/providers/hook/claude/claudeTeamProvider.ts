@@ -20,6 +20,19 @@ function sidecarPath(jsonlPath: string): string {
   return jsonlPath.replace(/\.jsonl$/, '.meta.json');
 }
 
+/** A subagent type the user defined themselves (`~/.claude/agents/<type>.md`) is
+ *  a named agent in its own right, unlike the built-in types (general-purpose,
+ *  Explore, ...). The type then serves as its name. Types are matched against a
+ *  strict filename pattern: they come from tool input. */
+function isUserDefinedAgentType(type: unknown): type is string {
+  if (typeof type !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(type)) return false;
+  try {
+    return fs.statSync(path.join(os.homedir(), '.claude', 'agents', `${type}.md`)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** Parse a sidecar's metadata: `agentType` (required), plus `toolUseId`,
  *  `description`, and `name` when present (background agents record the first
  *  three; a NAMED teamless spawn additionally records `name`). */
@@ -40,7 +53,12 @@ function parseSidecarMeta(
       agentType: data.agentType,
       toolUseId: typeof data.toolUseId === 'string' ? data.toolUseId : undefined,
       description: typeof data.description === 'string' ? data.description : undefined,
-      name: typeof data.name === 'string' ? data.name : undefined,
+      name:
+        typeof data.name === 'string'
+          ? data.name
+          : isUserDefinedAgentType(data.agentType)
+            ? data.agentType
+            : undefined,
     };
   } catch {
     return null;
@@ -248,9 +266,10 @@ export const claudeTeamProvider: TeamProvider = {
   namesTeammate(_toolName, input) {
     // A named spawn is a Teammate-to-be, unless it explicitly runs in the
     // foreground: then it is in-turn work whatever its name, a Sub-agent.
-    return (
-      typeof input.name === 'string' && input.name.length > 0 && input.run_in_background !== false
-    );
+    const named =
+      (typeof input.name === 'string' && input.name.length > 0) ||
+      isUserDefinedAgentType(input.subagent_type);
+    return named && input.run_in_background !== false;
   },
 
   discoverTeammates(projectDir, leadSessionId, teamName) {
