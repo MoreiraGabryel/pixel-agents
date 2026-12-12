@@ -14,12 +14,46 @@ import {
   sessionStartStartup,
 } from '../../helpers/hooks';
 import { advanceIntroToConsentStep, finishIntro } from '../../helpers/intro';
-import { expectContextGauge, expectOverlayCount, expectOverlayVisible } from '../../helpers/office';
+import {
+  expectContextGauge,
+  expectOverlayCount,
+  expectOverlayVisible,
+  expectOverlayVisibleWithTexts,
+} from '../../helpers/office';
 import type { RecordedServerMessage } from '../../helpers/standalone';
 import { getClaudeProjectDir } from '../../helpers/team';
 import { openSettingsModal, setSettings } from '../../helpers/webview';
 
 test.describe('Standalone / hooks', () => {
+  test('labels a hook-driven agent with the agent_name from SessionStart @area:standalone', async ({
+    page,
+    standalone,
+  }) => {
+    await setSettings(page, { alwaysShowLabels: true, watchAllSessions: true });
+    await standalone.drainMessages();
+
+    const sessionId = 'standalone-agent-name-session';
+    await sendHookEvent(standalone.hookServerConfig, {
+      ...sessionStartStartup(sessionId, standalone.workspaceDir),
+      agent_name: 'tm-backend',
+    });
+    await sendHookEvent(standalone.hookServerConfig, {
+      session_id: sessionId,
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Read',
+      tool_input: { file_path: path.join(standalone.workspaceDir, 'demo.ts') },
+    });
+
+    await expectOverlayCount(page, 1);
+    await expectOverlayVisibleWithTexts(page, ['tm-backend', 'Reading demo.ts']);
+    const messages = await standalone.drainMessages();
+    expect(
+      messages.some(
+        (message) => message.type === 'agentTeamInfo' && message.agentName === 'tm-backend',
+      ),
+    ).toBe(true);
+  });
+
   test('propagates hook-driven lifecycle into the browser UI @area:standalone', async ({
     page,
     standalone,
